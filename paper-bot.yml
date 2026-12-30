@@ -1,0 +1,74 @@
+name: paper bot
+
+on:
+  schedule:
+    - cron: "17 7 * * 1-5"
+      timezone: "America/New_York"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "check = test the keys, trade = run today's session"
+        type: choice
+        options: [check, trade]
+        default: check
+
+permissions:
+  contents: write
+
+concurrency:
+  group: paper-bot-${{ inputs.mode || 'trade' }}
+
+env:
+  ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+  ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  check:
+    if: inputs.mode == 'check'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - run: python orb_paper_bot.py --check
+
+  morning:
+    if: inputs.mode != 'check'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - run: python orb_paper_bot.py --morning
+
+  # A second job, because one GitHub job can run for only 6 hours.
+  close:
+    needs: morning
+    if: ${{ !cancelled() && needs.morning.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - run: python orb_paper_bot.py
+      - name: Save results
+        if: always()
+        run: |
+          git config user.name "paper-bot"
+          git config user.email "paper-bot@users.noreply.github.com"
+          git add *.csv 2>/dev/null || true
+          git diff --cached --quiet && exit 0
+          git commit -m "results $(date +%F)"
+          git pull --rebase
+          git push
