@@ -39,8 +39,8 @@ def load_env():
 
 
 def call(method, url, **kw):
-    headers = {"APCA-API-KEY-ID": os.environ["ALPACA_API_KEY"],
-               "APCA-API-SECRET-KEY": os.environ["ALPACA_SECRET_KEY"]}
+    headers = {"APCA-API-KEY-ID": os.environ["ALPACA_API_KEY"].strip(),
+               "APCA-API-SECRET-KEY": os.environ["ALPACA_SECRET_KEY"].strip()}
     r = requests.request(method, url, headers=headers, timeout=20, **kw)
     if not r.ok:
         raise RuntimeError(f"{r.status_code} {r.text}")
@@ -156,11 +156,38 @@ def close_day():
     print(f"Done. Equity {acct['equity']}, day P&L {pnl:+.2f}")
 
 
+def check():
+    """Test the keys and say what is wrong, without ever printing them."""
+    key = os.environ.get("ALPACA_API_KEY", "").strip()
+    secret = os.environ.get("ALPACA_SECRET_KEY", "").strip()
+    missing = [n for n, v in (("ALPACA_API_KEY", key), ("ALPACA_SECRET_KEY", secret)) if not v]
+    if missing:
+        problem = (f"No value for {' and '.join(missing)}. Add it as a Repository secret, "
+                   "spelled exactly that way.")
+    else:
+        try:
+            a = call("GET", f"{PAPER}/account")
+            print(f"::notice::Connected to PAPER. Equity ${a['equity']}, cash ${a['cash']}")
+            return
+        except (requests.RequestException, RuntimeError) as e:
+            if not str(e).startswith(("401", "403")):
+                problem = f"Could not reach the account: {type(e).__name__} {str(e)[:150]}"
+            elif secret.startswith("PK") and not key.startswith("PK"):
+                problem = "The two secrets look swapped: the key ID (starts with PK) is in the secret."
+            elif not key.startswith("PK"):
+                problem = ("ALPACA_API_KEY does not start with PK, so it is not a paper key ID. "
+                           "Generate keys inside the PAPER account.")
+            else:
+                problem = ("Alpaca rejected this key and secret pair. Generate a new paper pair "
+                           "and replace BOTH secrets.")
+    print(f"::error::{problem}")
+    sys.exit(1)
+
+
 def main():
     load_env()
     if "--check" in sys.argv:
-        a = call("GET", f"{PAPER}/account")
-        print(f"Connected to PAPER. Equity ${a['equity']}, cash ${a['cash']}")
+        check()
         return
     clock = call("GET", f"{PAPER}/clock")
     if not clock["is_open"]:
